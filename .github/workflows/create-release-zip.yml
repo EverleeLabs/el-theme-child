@@ -66,6 +66,27 @@ jobs:
           echo "Contents of zip:"
           unzip -l el-theme-child.zip
 
+      - name: Check zip layout
+        run: |
+          # The zip must hold a single el-theme-child/ folder. Loose files or a
+          # second copy would install as el-theme-child/el-theme-child on sites.
+          ENTRIES="$(unzip -Z1 el-theme-child.zip)"
+
+          if grep -v '^el-theme-child/' <<< "$ENTRIES"; then
+            echo "Error: the zip has files outside el-theme-child/ (listed above)"
+            exit 1
+          fi
+
+          if grep '^el-theme-child/el-theme-child/' <<< "$ENTRIES"; then
+            echo "Error: the zip has a nested el-theme-child/ folder (listed above)"
+            exit 1
+          fi
+
+          if ! grep -qx 'el-theme-child/style.css' <<< "$ENTRIES"; then
+            echo "Error: the zip has no el-theme-child/style.css"
+            exit 1
+          fi
+
       - name: Upload zip to release
         run: |
           echo "Uploading el-theme-child.zip to release ${{ steps.tag.outputs.tag_name }}"
