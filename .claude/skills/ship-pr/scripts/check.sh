@@ -32,7 +32,7 @@ problems=0
 echo "Checking HEAD $(git rev-parse --short HEAD) against $(git rev-parse --short "$fork"), where it branched from origin/$base_branch."
 echo
 
-files="$(git ls-tree -r --name-only HEAD | grep -E '\.php$')" || fail "no PHP files in HEAD"
+files="$(git -c core.quotepath=off ls-tree -r --name-only HEAD | grep -E '\.php$')" || fail "no PHP files in HEAD"
 count=0
 errors=""
 while IFS= read -r f; do

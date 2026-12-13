@@ -58,7 +58,7 @@ git log --oneline --first-parent <latest tag>..origin/main   # merged, not relea
 
 Commit before reviewing, so the review and the checks see exactly what will ship and nothing else in the tree.  Nothing is pushed until step 5.
 
-Stage this session's files by name - never `git add -A`, `git add .` or `git commit -a`.
+Stage this session's files by name - never `git add -A`, `git add .` or `git commit -a` - and name them again when committing: `git commit -F - -- <files>`.  A plain `git commit` would also take anything someone else has already staged.
 
 Separate pieces of work get separate commits, in the order they make sense.
 
@@ -84,7 +84,7 @@ While you're in the diff, look for PHP that 7.4, the parent theme's minimum, can
 
 Keep fixes inside the files this change touches.  Don't touch `.github/`, `CLAUDE.md`, `.claude/`, `.env*` or anything holding secrets unless the change itself is there.
 
-Fold the fixes into the commits: with one unpushed commit, stage the fixed files by name and `git commit --amend --no-edit`.  Otherwise - several commits, or commits already pushed to an open PR - add a short follow-up commit.
+Fold the fixes into the commits: with one unpushed commit, stage the fixed files by name and `git commit --amend --no-edit -- <files>`.  Otherwise - several commits, or commits already pushed to an open PR - add a short follow-up commit.
 
 ## 4. Check
 

@@ -98,6 +98,8 @@ jobs:
           # folders (.git, .github, .claude and so on), which sites don't need.
           find . -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README.md' ! -name '*.zip' ! -name temp-zip \
             -exec cp -R {} temp-zip/el-theme-child/ \;
+          # Hidden files in subfolders too, such as .gitkeep or .DS_Store.
+          find temp-zip/el-theme-child -mindepth 1 -name '.*' -prune -exec rm -rf {} +
 
           (cd temp-zip && zip -r ../el-theme-child.zip el-theme-child/)
           rm -rf temp-zip
