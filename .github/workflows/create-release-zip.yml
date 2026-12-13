@@ -1,70 +1,106 @@
-name: Create Release Zip
+name: Release
 
+# Merging a PR into main only publishes a release if the PR has the "Release"
+# label.  The release is tagged with the style.css Version, and covers
+# everything merged since the last one.  The label has to be on when the PR is
+# merged: adding it later does nothing.  PRs from forks can't publish, since
+# their token is read-only, so release those by hand or with the next PR.
+#
+# Releases published by hand on GitHub still work: they get the zip attached.
+# Run it manually to rebuild the zip for the latest release.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened, closed]
   release:
-    types: [created, edited, published]
+    types: [published]
   workflow_dispatch:
-    inputs:
-      tag_name:
-        description: 'Release tag name'
-        required: true
-        type: string
+
+permissions:
+  contents: read
 
 jobs:
+  # Before the merge: catch a labeled PR whose version was already released.
+  check-version:
+    name: Version is ready to release
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && contains(github.event.pull_request.labels.*.name, 'Release') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check style.css version is newer than the latest release
+        run: .github/scripts/check-release-version.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   create-zip:
+    name: Publish release
+    if: ${{ github.event_name != 'pull_request' || (github.event.action == 'closed' && github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'Release')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # One merge at a time.  Releases published by hand get their own group, so a
+    # merge can't cancel one that's waiting for its zip.
+    concurrency:
+      group: release-${{ github.event.release.tag_name || github.event_name }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
     steps:
+      - name: Find the latest release
+        id: latest
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          TAG=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # A merged PR: exactly what the merge put on main.  A manual run: the
+      # latest release's tag, as main may have changes that aren't released.
+      # A release published by hand: empty, which means its own tag.
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || steps.latest.outputs.tag }}
 
-      - name: Determine tag name
-        id: tag
+      - name: Check style.css version is newer than the latest release
+        if: ${{ github.event_name == 'pull_request' }}
+        run: .github/scripts/check-release-version.sh
+
+      - name: Get the release tag and check it matches style.css
+        id: get_tag
         run: |
-          if [ -n "${{ github.event.release.tag_name }}" ]; then
-            TAG_NAME="${{ github.event.release.tag_name }}"
-          elif [ -n "${{ github.event.inputs.tag_name }}" ]; then
-            TAG_NAME="${{ github.event.inputs.tag_name }}"
-          else
-            echo "Error: No tag name provided"
+          THEME_VERSION=$(sed -nE 's/^[[:space:]*]*Version:[[:space:]]*([^[:space:]]+).*/\1/p' style.css | head -1)
+          case "$GITHUB_EVENT_NAME" in
+            # A labeled PR: the version it was merged with.
+            pull_request) TAG="$THEME_VERSION" ;;
+            # Manual runs: the latest release.
+            workflow_dispatch) TAG="$LATEST_TAG" ;;
+            *) TAG="$RELEASE_TAG" ;;
+          esac
+          if [ -z "$TAG" ] || [ "${TAG#v}" != "$THEME_VERSION" ]; then
+            echo "::error::Release tag ($TAG) does not match style.css Version ($THEME_VERSION). Update style.css and re-release."
             exit 1
           fi
-          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
-          echo "Using tag: $TAG_NAME"
+          echo "Version $THEME_VERSION matches tag $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          LATEST_TAG: ${{ steps.latest.outputs.tag }}
 
       - name: Create zip file
         run: |
-          echo "Current directory: $(pwd)"
-          echo "Files in directory:"
-          ls -la
-          
-          # Create a temporary directory structure
+          rm -f el-theme-child.zip
           mkdir -p temp-zip/el-theme-child
-          
-          # Copy all files except those we want to exclude
-          # Exclude: .git, .github, .DS_Store, existing zip files, and .gitignore
-          find . -maxdepth 1 -type f ! -name "*.zip" ! -name ".DS_Store" ! -name ".gitignore" -exec cp {} temp-zip/el-theme-child/ \;
-          
-          # Copy any subdirectories (except .git and .github)
-          find . -mindepth 1 -maxdepth 1 -type d ! -name ".git" ! -name ".github" ! -name "temp-zip" -exec cp -r {} temp-zip/el-theme-child/ \;
-          
-          # Create zip from the directory structure
-          cd temp-zip
-          zip -r ../el-theme-child.zip el-theme-child/
-          cd ..
+
+          # Everything at the top level except README.md and hidden files and
+          # folders (.git, .github, .claude and so on), which sites don't need.
+          find . -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README.md' ! -name '*.zip' ! -name temp-zip \
+            -exec cp -R {} temp-zip/el-theme-child/ \;
+
+          (cd temp-zip && zip -r ../el-theme-child.zip el-theme-child/)
           rm -rf temp-zip
-          
-          # Verify zip was created
-          if [ ! -f el-theme-child.zip ]; then
-            echo "Error: zip file was not created"
-            exit 1
-          fi
-          
-          echo "Zip file created successfully:"
-          ls -lh el-theme-child.zip
-          echo "Contents of zip:"
-          unzip -l el-theme-child.zip
 
       - name: Check zip layout
         run: |
@@ -73,25 +109,37 @@ jobs:
           ENTRIES="$(unzip -Z1 el-theme-child.zip)"
 
           if grep -v '^el-theme-child/' <<< "$ENTRIES"; then
-            echo "Error: the zip has files outside el-theme-child/ (listed above)"
+            echo "::error::The zip has files outside el-theme-child/ (listed above)"
             exit 1
           fi
 
           if grep '^el-theme-child/el-theme-child/' <<< "$ENTRIES"; then
-            echo "Error: the zip has a nested el-theme-child/ folder (listed above)"
+            echo "::error::The zip has a nested el-theme-child/ folder (listed above)"
+            exit 1
+          fi
+
+          if grep -iE '/\.|^el-theme-child/README\.md$' <<< "$ENTRIES"; then
+            echo "::error::The zip has files that shouldn't ship (listed above)"
             exit 1
           fi
 
           if ! grep -qx 'el-theme-child/style.css' <<< "$ENTRIES"; then
-            echo "Error: the zip has no el-theme-child/style.css"
+            echo "::error::The zip has no el-theme-child/style.css"
             exit 1
           fi
 
-      - name: Upload zip to release
-        run: |
-          echo "Uploading el-theme-child.zip to release ${{ steps.tag.outputs.tag_name }}"
-          gh release upload "${{ steps.tag.outputs.tag_name }}" el-theme-child.zip \
-            --repo "${{ github.repository }}" \
-            --clobber
+      # gh keeps the release a draft until the zip is uploaded, so nobody can
+      # download one without it.  Actions doesn't start workflows for releases
+      # made with its own token, so this doesn't run the workflow a second time.
+      - name: Publish the release
+        if: ${{ github.event_name == 'pull_request' }}
+        run: gh release create "$TAG" el-theme-child.zip --target "$SHA" --title "$TAG" --generate-notes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.get_tag.outputs.tag }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Upload zip to release
+        if: ${{ github.event_name != 'pull_request' }}
+        run: gh release upload "$TAG" el-theme-child.zip --clobber
+        env:
+          TAG: ${{ steps.get_tag.outputs.tag }}
